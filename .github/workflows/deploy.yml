@@ -47,6 +47,9 @@ on:
         required: false
       SSH_FINGERPRINT:
         required: false
+      COMPOSER_AUTH:
+        description: Composer auth JSON for private packages, e.g. {"github-oauth":{"github.com":"<token>"}}
+        required: false
 
 jobs:
   deploy:
@@ -78,6 +81,9 @@ jobs:
 
       - name: Install composer dependencies
         uses: php-actions/composer@v6
+        # php-actions/composer passes the env on into its container
+        env:
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
         with:
           php_version: ${{ inputs.php-version }}
           php_extensions: gd ctype curl mbstring zip
