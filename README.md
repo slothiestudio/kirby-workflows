@@ -166,6 +166,21 @@ Kirby license, `config.localhost.php`, and source/tooling files (`src/`, `assets
 | `preview-url`  |          | Preview site URL, linked in that email |
 | `live-url`     |          | Live site URL, linked in the email after a live patch auto-merge |
 
+## Private Composer packages
+
+Sites that require a private package (e.g. `slothiestudio/slothie-seo`) pass a
+`COMPOSER_AUTH` secret to `check.yml` and `deploy.yml`:
+
+```yaml
+    secrets:
+      COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+```
+
+Its value is `{"github-oauth":{"github.com":"<token>"}}` with a fine-grained token that
+can read the package repos. Store it as an organization secret for **Actions** and for
+**Dependabot** (Dependabot PRs only see Dependabot secrets). The secret is optional;
+without it, `composer install` runs as before.
+
 ## Versions
 
 Sites pin a release (`@v1.6.1`), so a change here never reaches a site unreviewed.

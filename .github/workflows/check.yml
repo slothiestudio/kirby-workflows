@@ -67,6 +67,10 @@ on:
         required: false
         type: string
         default: ""
+    secrets:
+      COMPOSER_AUTH:
+        description: Composer auth JSON for private packages, e.g. {"github-oauth":{"github.com":"<token>"}}
+        required: false
 
 permissions:
   contents: read
@@ -90,6 +94,8 @@ jobs:
           tools: composer:v2
 
       - name: Install composer dependencies
+        env:
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
         run: composer install --no-interaction --no-progress
 
       - name: Lint PHP
