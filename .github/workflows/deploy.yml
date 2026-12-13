@@ -144,6 +144,9 @@ jobs:
             /storage
             /public_html/media
             /site/config/.license
+            # Plugin licenses by tobimori (Kirby SEO and others), activated on the server
+            /site/config/.tm-licenses
+            /site/config/.seo-license
             # Local-only config
             /site/config/config.localhost.php
             # Project source, tooling & tests: build-time only
