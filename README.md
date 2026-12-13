@@ -145,11 +145,31 @@ Keep the file names `preview.yml` and `release-pr.yml`: the Dependabot auto-merg
 | `node-build`   | `false` | Run `npm ci` and `npm run build` before deploying                            |
 | `node-version` | `24`    | Node version for the build                                                   |
 | `exclude`      |         | Extra paths to keep off the server (and protect from deletion), one per line |
+| `clear-cache`  | `true`  | After the deploy, clear Kirby's cache in `storage/cache` |
+| `clear-static` | `true`  | After the deploy, clear the Staticache pages in `public_html/static` |
+| `env-content-salt` | `false` | After the deploy, add `content.salt` to `site/config/env.php` when missing (see below) |
+| `env-cookie-key` | `false` | After the deploy, add `cookie.key` to `site/config/env.php` when missing (see below) |
 
 The deploy deletes files on the server that aren't in the repo, except excluded paths.
 Always excluded: `content/`, `content-backup-*`, `storage/`, `public_html/media/`, the
 Kirby license, `config.localhost.php`, and source/tooling files (`src/`, `assets/`, `bin/`,
 `tests/`, `package.json`, `composer.json`, configs, README). Dev dependencies aren't installed.
+
+With `env-content-salt: true` and/or `env-cookie-key: true`, the deploy keeps
+`site/config/env.php` off the server's sync (no need to list it in `exclude`) and, after
+the sync, makes sure it has the keys that are turned on:
+
+- No `env.php`: creates it with those keys, random values made on the server
+  (`chmod 600`). They never pass through GitHub or the logs.
+- `env.php` without one of them: adds only the missing keys before its closing `];`.
+  Everything already in the file stays as it is; the new file is checked before it
+  replaces the old one.
+- All of them there: leaves the file alone.
+- A file it can't edit safely (no `return [ … ];` at the end): leaves it alone and shows
+  a warning on the workflow run. Add the keys by hand.
+
+Kirby loads `env.php` on its own. A new `cookie.key` logs everyone out of the Panel once;
+a new `content.salt` changes the preview links of drafts.
 
 ### `check.yml`
 

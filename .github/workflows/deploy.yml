@@ -34,6 +34,32 @@ on:
         required: false
         type: string
         default: ""
+      clear-cache:
+        description: After the deploy, clear Kirby's cache in storage/cache
+        required: false
+        type: boolean
+        default: true
+      clear-static:
+        description: After the deploy, clear the Staticache pages in public_html/static
+        required: false
+        type: boolean
+        default: true
+      env-content-salt:
+        description: >
+          After the deploy, add content.salt to site/config/env.php when it is missing
+          (creates the file if needed; never changes existing values). Also keeps
+          env.php out of the deploy
+        required: false
+        type: boolean
+        default: false
+      env-cookie-key:
+        description: >
+          After the deploy, add cookie.key to site/config/env.php when it is missing
+          (creates the file if needed; never changes existing values). Also keeps
+          env.php out of the deploy
+        required: false
+        type: boolean
+        default: false
     secrets:
       SERVER_URL:
         required: false
@@ -143,17 +169,107 @@ jobs:
             /.prettierignore
             /.stylelintrc.json
             /.stylelintignore
+            ${{ (inputs.env-content-salt || inputs.env-cookie-key) && '/site/config/env.php' || '' }}
             ${{ inputs.exclude }}
-          # Clear Kirby's cache (keep only the root index.html stub) and the
-          # Staticache pages (all of it: static/index.html is the cached homepage).
+          # Each step is turned on or off by its input (clear-cache, clear-static,
+          # env-content-salt, env-cookie-key).
           post-deploy: |
-            CACHE="${{ vars.SERVER_DIRECTORY }}/storage/cache"
-            if [ -d "$CACHE" ]; then
-              find "$CACHE" -mindepth 1 -maxdepth 1 ! -name index.html -exec rm -rf -- {} +
-              echo "Cleared Kirby cache at $CACHE"
-            else
-              echo "No cache directory at $CACHE; nothing to clear"
+            DIR="${{ vars.SERVER_DIRECTORY }}"
+
+            # Kirby's cache: keep only the root index.html stub
+            if [ "${{ inputs.clear-cache }}" = true ]; then
+              CACHE="$DIR/storage/cache"
+              if [ -d "$CACHE" ]; then
+                find "$CACHE" -mindepth 1 -maxdepth 1 ! -name index.html -exec rm -rf -- {} +
+                echo "Cleared Kirby cache at $CACHE"
+              else
+                echo "No cache directory at $CACHE; nothing to clear"
+              fi
             fi
-            STATIC="${{ vars.SERVER_DIRECTORY }}/public_html/static"
-            rm -rf -- "$STATIC"
-            echo "Cleared static pages at $STATIC"
+
+            # Staticache pages: all of them (static/index.html is the cached homepage)
+            if [ "${{ inputs.clear-static }}" = true ]; then
+              STATIC="$DIR/public_html/static"
+              rm -rf -- "$STATIC"
+              echo "Cleared static pages at $STATIC"
+            fi
+
+            # Kirby's secrets in site/config/env.php, generated on the server so they
+            # never pass through GitHub. Only adds the keys that are turned on and missing.
+            KEYS=""
+            [ "${{ inputs.env-content-salt }}" = true ] && KEYS="$KEYS content.salt"
+            [ "${{ inputs.env-cookie-key }}" = true ] && KEYS="$KEYS cookie.key"
+            if [ -n "$KEYS" ]; then
+              # The PHP below and its PHP end marker stay at the block's left edge,
+              # or bash doesn't find the end of the heredoc.
+              # shellcheck disable=SC2086 # KEYS is split into one argument per key
+              php -- "$DIR/site/config/env.php" $KEYS <<'PHP'
+            <?php
+            // Adds the given keys (content.salt, cookie.key) to site/config/env.php when
+            // they are missing. Never changes or removes anything already in the file.
+            $file = $argv[1];
+            $keys = array_slice($argv, 2);
+            $line = fn (string $key) => "    '{$key}' => '" . bin2hex(random_bytes(32)) . "',";
+            // A file this script can't edit safely only warns (shown on the workflow run),
+            // so the deploy goes on; a failed write fails it.
+            $fail = function (string $message) use ($file) {
+                echo "::error::{$file}: {$message}\n";
+                exit(1);
+            };
+            $warn = function (string $message) use ($file) {
+                echo "::warning::{$file}: {$message}\n";
+                exit(0);
+            };
+
+            if (file_exists($file) === false) {
+                $lines = array_map($line, $keys);
+                $old = umask(0077);
+                $ok = file_put_contents($file, "<?php\n\nreturn [\n" . implode("\n", $lines) . "\n];\n", LOCK_EX);
+                umask($old);
+                $ok === false && $fail('could not be created');
+                echo "{$file}: created with " . implode(' and ', $keys) . "\n";
+                exit(0);
+            }
+
+            $load = static fn (string $path) => include $path;
+            $env = $load($file);
+            is_array($env) || $warn('does not return an array; left unchanged');
+
+            $missing = array_values(array_filter($keys, fn ($key) => array_key_exists($key, $env) === false));
+            if ($missing === []) {
+                echo "{$file}: has " . implode(' and ', $keys) . "; left unchanged\n";
+                exit(0);
+            }
+
+            // Insert the missing keys before the closing `];` at the end of the file.
+            $source = file_get_contents($file);
+            preg_match('/^(.*\S)(\s*\]\s*;\s*(?:\?>\s*)?)$/s', $source, $m)
+                || $warn('no closing `];` at the end of the file; left unchanged, add ' . implode(' and ', $missing) . ' by hand');
+            $body = $m[1];
+            $comma = in_array(substr($body, -1), ['[', ','], true) ? '' : ',';
+            $updated = $body . $comma . "\n" . implode("\n", array_map($line, $missing)) . "\n];\n";
+
+            // Check the result in a temporary file next to it: every existing value must
+            // come back unchanged, plus the new keys. Only then replace the file.
+            $tmp = $file . '.tmp-' . bin2hex(random_bytes(4));
+            $old = umask(0077);
+            file_put_contents($tmp, $updated, LOCK_EX) === false && $fail('could not write a temporary file; left unchanged');
+            umask($old);
+            $check = (function () use ($load, $tmp) {
+                try {
+                    return $load($tmp);
+                } catch (Throwable) {
+                    return null;
+                }
+            })();
+            $kept = is_array($check) && array_intersect_key($check, $env) === $env;
+            $added = is_array($check) && array_keys(array_diff_key($check, $env)) === $missing;
+            if ($kept === false || $added === false) {
+                unlink($tmp);
+                $warn('adding the keys would change the file in other ways; left unchanged, add ' . implode(' and ', $missing) . ' by hand');
+            }
+            chmod($tmp, fileperms($file) & 0777);
+            rename($tmp, $file) || $fail('could not be replaced; left unchanged');
+            echo "{$file}: added " . implode(' and ', $missing) . "\n";
+            PHP
+            fi
