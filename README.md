@@ -152,21 +152,26 @@ Keep the file names `preview.yml` and `release-pr.yml`: the Dependabot auto-merg
 
 The deploy deletes files on the server that aren't in the repo, except excluded paths.
 Always excluded: `content/`, `content-backup-*`, `storage/`, `public_html/media/`, the
-Kirby license, `config.localhost.php`, and source/tooling files (`src/`, `assets/`, `bin/`,
+Kirby license, `site/config/env.php` (server-only secrets), `config.localhost.php`, and source/tooling files (`src/`, `assets/`, `bin/`,
 `tests/`, `package.json`, `composer.json`, configs, README). Dev dependencies aren't installed.
 
-With `env-content-salt: true` and/or `env-cookie-key: true`, the deploy keeps
-`site/config/env.php` off the server's sync (no need to list it in `exclude`) and, after
-the sync, makes sure it has the keys that are turned on:
+With `env-content-salt: true` and/or `env-cookie-key: true`, the deploy makes sure
+`site/config/env.php` on the server has the keys that are turned on, after the sync:
 
-- No `env.php`: creates it with those keys, random values made on the server
-  (`chmod 600`). They never pass through GitHub or the logs.
-- `env.php` without one of them: adds only the missing keys before its closing `];`.
-  Everything already in the file stays as it is; the new file is checked before it
-  replaces the old one.
-- All of them there: leaves the file alone.
-- A file it can't edit safely (no `return [ … ];` at the end): leaves it alone and shows
-  a warning on the workflow run. Add the keys by hand.
+- A key already set, flat (`'content.salt'`) or nested (`'content' => ['salt' => …]`),
+  in `env.php`, `config.php` or a domain config: left as it is.
+- No `env.php`: creates it with the missing keys, random values made on the server.
+  They never pass through GitHub or the logs. The file gets the permissions of
+  `config.php` (0640 without one), so the web server can read it.
+- `env.php` without a key: adds only that key before its closing `];`. Everything
+  already in the file stays as it is; the new file is checked before it replaces the
+  old one.
+- A config file it can't read (an error in it, or a Kirby class or helper that plain
+  PHP doesn't have), an `env.php` it can't edit safely (no `return [ … ];` at the end),
+  or no `php` command on the server: leaves everything alone and shows a warning on the
+  workflow run. Add the keys by hand.
+
+Needs PHP 7.4 or newer on the server's command line.
 
 Kirby loads `env.php` on its own. A new `cookie.key` logs everyone out of the Panel once;
 a new `content.salt` changes the preview links of drafts.
